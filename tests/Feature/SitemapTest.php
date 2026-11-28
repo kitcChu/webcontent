@@ -33,7 +33,7 @@ class SitemapTest extends TestCase
 
         $response->assertStatus(200);
         // Symfony 6 (Laravel 11) lower-cases the charset: compare case-insensitively.
-        $this->assertStringEqualsStringIgnoringCase(
+        $this->assertEqualsIgnoringCase(
             'text/xml; charset=UTF-8',
             (string) $response->headers->get('Content-Type'),
         );
