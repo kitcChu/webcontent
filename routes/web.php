@@ -32,12 +32,22 @@ $adminMiddleware = (array) config('webcontent.middleware', ['web']);
 Route::middleware($adminMiddleware)->group(function () {
     Route::get('/web-content/proposals', [ProposalController::class, 'index'])
         ->name('webcontent.proposals.index');
-
-    Route::get('/web-content/{webContent}/edit', [PageController::class, 'edit'])
-        ->name('web-content.edit');
-    Route::put('/web-content/{webContent}', [PageController::class, 'update'])
-        ->name('web-content.update');
 });
+
+/*
+| Host apps that already ship their own /web-content edit+update routes
+| (e.g. the app this package was extracted from) can disable the package
+| copies via config('webcontent.register_admin_routes') = false to avoid
+| shadowing the app's own PageController routes.
+*/
+if (config('webcontent.register_admin_routes', true)) {
+    Route::middleware($adminMiddleware)->group(function () {
+        Route::get('/web-content/{webContent}/edit', [PageController::class, 'edit'])
+            ->name('web-content.edit');
+        Route::put('/web-content/{webContent}', [PageController::class, 'update'])
+            ->name('web-content.update');
+    });
+}
 
 // `web` is included because implicit model binding runs inside the
 // SubstituteBindings middleware of the web group; `signed` authorizes

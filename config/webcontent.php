@@ -119,6 +119,15 @@ return [
     | Disable if the host app already maps its own root/catch-all routes.
     */
     'register_public_routes' => true,
+
+    /*
+    | Register the package's own /web-content/{id}/edit + PUT routes.
+    | Set to false in host apps that already map their own page-edit
+    | routes (the package would otherwise shadow them, since package
+    | routes are registered before the app's routes/web.php).
+    */
+    'register_admin_routes' => true,
+
     'home_slug' => 'main',
     'sitemap_path' => 'sitemap.xml',
 
