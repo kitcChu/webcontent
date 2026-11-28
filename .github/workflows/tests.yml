@@ -27,7 +27,11 @@ jobs:
           coverage: none
       - name: Install dependencies
         run: |
-          composer require "laravel/framework:${{ matrix.laravel }}" "orchestra/testbench:${{ matrix.testbench }}" --no-interaction --no-update
+          composer require "laravel/framework:${{ matrix.laravel }}" "orchestra/testbench:${{ matrix.testbench }}" --dev --no-interaction --no-update
+          # Laravel 11 is EOL: every 11.x release carries open security advisories,
+          # which Composer >= 2.9 blocks by default. Testing against it is still
+          # useful, so lift the block for this throw-away CI install only.
+          composer config --no-plugins policy.advisories.block false
           composer update --${{ matrix.stability }} --prefer-dist --no-interaction
       - name: Run tests
         run: vendor/bin/phpunit
