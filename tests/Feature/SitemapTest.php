@@ -32,7 +32,11 @@ class SitemapTest extends TestCase
         $response = $this->get('/sitemap.xml');
 
         $response->assertStatus(200);
-        $response->assertHeader('Content-Type', 'text/xml; charset=UTF-8');
+        // Symfony 6 (Laravel 11) lower-cases the charset: compare case-insensitively.
+        $this->assertStringEqualsStringIgnoringCase(
+            'text/xml; charset=UTF-8',
+            (string) $response->headers->get('Content-Type'),
+        );
 
         $xml = $response->getContent();
         $this->assertStringContainsString('<loc>'.url('/').'</loc>', $xml);
