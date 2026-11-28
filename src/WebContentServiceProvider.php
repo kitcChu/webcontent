@@ -4,6 +4,7 @@ namespace Kit\WebContent;
 
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\ServiceProvider;
+use Kit\WebContent\Console\Commands\WebContentDedupeProposalsCommand;
 use Kit\WebContent\Console\Commands\WebContentResearchCommand;
 
 class WebContentServiceProvider extends ServiceProvider
@@ -32,7 +33,10 @@ class WebContentServiceProvider extends ServiceProvider
         $this->loadRoutesFrom(__DIR__.'/../routes/web.php');
 
         if ($this->app->runningInConsole()) {
-            $this->commands([WebContentResearchCommand::class]);
+            $this->commands([
+                WebContentResearchCommand::class,
+                WebContentDedupeProposalsCommand::class,
+            ]);
 
             $this->publishes([
                 __DIR__.'/../resources/js/Pages/CMS' => resource_path('js/Pages/CMS'),

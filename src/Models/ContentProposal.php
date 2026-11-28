@@ -55,6 +55,34 @@ class ContentProposal extends Model
     }
 
     /**
+     * Proposals (in the given statuses) that cover the same TOPIC as the
+     * given slug/title — including re-worded slugs, not just exact matches.
+     * Used by the agent to stop re-proposing a topic it already proposed (or
+     * the owner already declined) and by webcontent:dedupe-proposals.
+     *
+     * @param  array<int, string>  $statuses
+     * @return Collection<int, static>
+     */
+    public static function findSimilar(
+        string $slug,
+        ?string $title = null,
+        array $statuses = [self::STATUS_PENDING],
+        ?int $excludeId = null,
+        float $threshold = \Kit\WebContent\Services\TopicSimilarity::DEFAULT_THRESHOLD,
+    ): \Illuminate\Support\Collection
+    {
+        return static::query()
+            ->whereIn('status', $statuses)
+            ->when($excludeId !== null, fn ($q) => $q->where('id', '!=', $excludeId))
+            ->orderBy('id')
+            ->get()
+            ->filter(fn (self $p) => \Kit\WebContent\Services\TopicSimilarity::isSameTopic(
+                $slug, $title, (string) $p->slug, $p->title, $threshold,
+            ))
+            ->values();
+    }
+
+    /**
      * The page this proposal targets (by FK, falling back to the slug).
      */
     public function targetPage(): ?WebContent

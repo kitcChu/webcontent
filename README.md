@@ -23,6 +23,8 @@ from a production codebase. Any Laravel 11/12 project can require it and get:
   audits every page and proposes `add` / `update` / `remove` changes. It
   **never touches `web_contents` by itself**: each proposal waits for your
   approval via email/Telegram (signed one-click links) or the review UI.
+  Topic-level duplicate protection stops the agent re-proposing the same
+  subject under new wording every run.
 
 ## Requirements
 
@@ -136,8 +138,10 @@ Safety properties:
   `webcontent_proposals` rows.
 - Decision links are **signed and expiring** (`links_expire_days`, default 7) —
   no login needed to click them from email/Telegram, but they cannot be
-  forged. Low-confidence proposals (below `min_confidence`) and duplicates of
-  already-pending proposals are dropped.
+  forged. Low-confidence proposals (below `min_confidence`) are dropped, and
+  so are duplicates — both exact (`slug` + action) and **topic-level**: a
+  re-worded "add" proposal for a subject that was already proposed (pending,
+  approved *or* declined) never reaches your inbox (see below).
 - `remove` proposals **soft-delete**, so any removal is reversible.
 
 ### Configuration (env)
@@ -148,7 +152,7 @@ WEBCONTENT_AGENT_CRON="0 5 * * *"       # when to run (default 05:00, APP timezo
 
 # Any OpenAI-compatible endpoint — cloud or LAN (llama.cpp, LM Studio, vLLM, proxy):
 WEBCONTENT_AI_BASE_URL=http://llm.internal:8080/v1
-WEBCONTENT_AI_MODEL=qwen-flash-next     # exact name served by the endpoint
+WEBCONTENT_AI_MODEL=<model-id>         # exact id the endpoint serves — check GET {BASE_URL}/models
 WEBCONTENT_AI_API_KEY=local             # any non-empty value for LAN servers
 WEBCONTENT_AI_TIMEOUT=1800              # slow boxes need generous timeouts
 WEBCONTENT_AI_JSON_MODE=false           # off if the server lacks response_format
@@ -208,6 +212,36 @@ otherwise.
 > UTC — if your app has no `APP_TIMEZONE` set and you sleep in UTC+8, use
 > `"0 21 * * *"` (21:00 UTC = 05:00 HKT), or set `APP_TIMEZONE` explicitly
 > on a fresh app (changing it later shifts existing timestamp rendering).
+
+### Duplicate protection
+
+Scheduled agents drift: each run happily re-proposes the same subject under a
+new slug (`hk-relocation-regulations-guide`, then
+`hong-kong-relocation-compliance-checklist`, then `hk-relocation-visa-guide`…)
+and the review page fills with near-identical "add" proposals. Three layers
+prevent that:
+
+1. **Discovery prompt** is shown every topic already proposed or declined, so
+   the model is told not to go there again.
+2. **Topic guard on persist** (`ContentProposal::findSimilar`) — an `add`
+   proposal is dropped when an existing page has that slug, or any earlier
+   proposal (any status) covers the same *topic*. Similarity is a token-set
+   comparison (`TopicSimilarity`): years, filler words (`guide`, `checklist`,
+   `update`, brand suffixes…) are ignored, synonyms collapse (`hk` =
+   `hong-kong`, `pricing` = `costs`, `regulations` = `visa` = `customs` =
+   `legal` = compliance), and an **audience qualifier** (`child`, `pet`,
+   `office`…) always makes a page a distinct topic. A declined topic stays
+   declined.
+3. **`webcontent:dedupe-proposals`** — collapses a backlog that already
+   exists: keeps the most confident pending `add` per topic, rejects the rest.
+
+```bash
+php artisan webcontent:dedupe-proposals                   # dry run: show clusters
+php artisan webcontent:dedupe-proposals --apply            # reject the redundant ones
+php artisan webcontent:dedupe-proposals --threshold=0.6    # similarity cut-off (default 0.6)
+```
+
+Rejected rows are kept (status `rejected`) — nothing is deleted.
 
 ### Reviewing
 
@@ -337,10 +371,11 @@ composer install
 composer test
 ```
 
-25 feature tests cover the schema, public rendering, form-fragment attachment,
-the admin editor, audit columns, the sitemap and the full agent loop: research
-and proposal filing, discovery of new pages, confidence/duplicate filtering,
-email + Telegram delivery, signed-link security and apply/reject semantics.
+56 tests (feature + unit) cover the schema, public rendering, form-fragment
+attachment, the admin editor, audit columns, the sitemap and the full agent
+loop: research and proposal filing, discovery of new pages, confidence and
+exact/topic-level duplicate filtering, the dedupe command, email + Telegram
+delivery, signed-link security and apply/reject semantics.
 
 ## License
 

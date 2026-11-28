@@ -170,8 +170,28 @@ class ContentResearchAgent
                     return null;
                 }
 
+                $slug = (string) ($payload['slug'] ?? '');
+                $title = $payload['title'] ?? $payload['proposed']['title'] ?? $item['page']?->title;
+
+                // Never propose a page that already exists under that slug.
+                if ($action === ContentProposal::ACTION_ADD && WebContent::query()->webPage()->where('slug', $slug)->exists()) {
+                    return null;
+                }
+
+                // Topic guard: skip if the same topic was already proposed under
+                // ANY status (pending → still awaiting review; rejected → the
+                // owner declined it; applied → it is live now). Re-worded slugs
+                // count too, otherwise every run piles up near-duplicates.
+                if ($action === ContentProposal::ACTION_ADD && ContentProposal::findSimilar(
+                    $slug,
+                    is_string($title) ? $title : null,
+                    [ContentProposal::STATUS_PENDING, ContentProposal::STATUS_APPLIED, ContentProposal::STATUS_REJECTED],
+                )->isNotEmpty()) {
+                    return null;
+                }
+
                 $existing = ContentProposal::query()
-                    ->where('slug', (string) ($payload['slug'] ?? ''))
+                    ->where('slug', $slug)
                     ->where('action', $action)
                     ->where('status', ContentProposal::STATUS_PENDING)
                     ->first();
@@ -291,14 +311,31 @@ class ContentResearchAgent
     {
         $index = WebContent::query()->webPage()->get(['slug', 'title', 'updated_at']);
 
+        // Show the model what it already proposed (and what was declined) so it
+        // stops re-generating the same topic under a different slug.
+        $covered = ContentProposal::query()
+            ->whereIn('action', [ContentProposal::ACTION_ADD])
+            ->orderByDesc('id')
+            ->get()
+            ->map(fn (ContentProposal $p) => [
+                'slug' => $p->slug,
+                'title' => $p->title,
+                'status' => $p->status,
+            ])
+            ->all();
+
         return implode("\n", [
             'Our website currently has these pages:',
             json_encode($index, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
             '',
+            'Topics ALREADY proposed or declined (do NOT propose these again, under any wording):',
+            json_encode($covered, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+            '',
             'We researched these topics:',
             json_encode(['topics' => $topics, 'results' => $searchResults], JSON_UNESCAPED_UNICODE),
             '',
-            'Propose NEW pages (action "add") that fill genuine gaps in the site, based on the research. Do not duplicate existing slugs.',
+            'Propose NEW pages (action "add") that fill genuine gaps in the site, based on the research. Do not duplicate existing slugs or already-proposed topics.',
+            'Prefer at most 1-2 pages per distinct topic; if the research only covers topics above, return an empty proposals list.',
             'For each: unique slug, title, rationale why it helps visitors, confidence, sources, and "proposed" containing title + full starter content (HTML, in the site language) + optional head_meta + locale.',
             '',
             'Respond with JSON: {"proposals": [{"action": "add", "slug": "...", "title": "...", "rationale": "...", "confidence": 0.0, "sources": [{"title": "...", "url": "..."}], "proposed": {"title": "...", "content": "...", "head_meta": {}, "locale": "en"}}]}',

@@ -164,6 +164,133 @@ class AgentLoopTest extends TestCase
         $this->assertNull($proposal->web_content_id);
     }
 
+    protected function addPayload(array $overrides = []): array
+    {
+        return array_merge([
+            'action' => 'add',
+            'slug' => 'hong-kong-relocation-compliance-checklist',
+            'title' => 'Hong Kong Relocation Compliance Checklist',
+            'rationale' => 'High-demand topic not covered by the site.',
+            'confidence' => 0.8,
+            'sources' => [['title' => 'Gov', 'url' => 'https://example.org/gov']],
+            'proposed' => [
+                'title' => 'Hong Kong Relocation Compliance Checklist',
+                'content' => '<article><h1>Checklist</h1></article>',
+                'locale' => 'en',
+            ],
+        ], $overrides);
+    }
+
+    /** Run a discovery-only pass (no pages to audit → just the discovery call). */
+    protected function runDiscovery(array $discoveryResponse): void
+    {
+        $this->enableSearch();
+        config(['webcontent.agent.discovery_topics' => ['Hong Kong relocation regulations update']]);
+        $this->fakeAi([$discoveryResponse]);
+
+        $this->artisan('webcontent:research', ['--no-notify' => true])->assertExitCode(0);
+    }
+
+    #[\PHPUnit\Framework\Attributes\Test]
+    public function discovery_does_not_repropose_a_topic_already_pending_under_another_slug(): void
+    {
+        ContentProposal::create($this->addPayload([
+            'slug' => 'hk-relocation-regulations-guide',
+            'title' => 'HK Relocation Regulations Guide',
+        ]));
+
+        // Same topic, re-worded by the model on the next run.
+        $this->runDiscovery(['proposals' => [$this->addPayload()]]);
+
+        $this->assertSame(1, ContentProposal::query()->where('action', 'add')->count());
+        $this->assertSame('hk-relocation-regulations-guide', ContentProposal::query()->where('action', 'add')->sole()->slug);
+    }
+
+    #[\PHPUnit\Framework\Attributes\Test]
+    public function discovery_does_not_repropose_a_topic_the_owner_rejected(): void
+    {
+        $declined = ContentProposal::create($this->addPayload(['slug' => 'hk-relocation-regulations-guide']));
+        $declined->reject();
+
+        $this->runDiscovery(['proposals' => [$this->addPayload()]]);
+
+        $this->assertSame(1, ContentProposal::query()->where('action', 'add')->count());
+        $this->assertSame('rejected', $declined->fresh()->status);
+    }
+
+    #[\PHPUnit\Framework\Attributes\Test]
+    public function discovery_does_not_propose_a_page_that_already_exists(): void
+    {
+        $this->seedPage();
+
+        $this->runDiscovery(['proposals' => [$this->addPayload(['slug' => 'london-rate'])]]);
+
+        $this->assertSame(0, ContentProposal::query()->where('action', 'add')->count());
+    }
+
+    #[\PHPUnit\Framework\Attributes\Test]
+    public function discovery_still_proposes_a_distinct_topic(): void
+    {
+        ContentProposal::create($this->addPayload([
+            'slug' => 'hk-relocation-child-guidelines',
+            'title' => 'Relocating Children to Hong Kong',
+        ]));
+
+        $this->runDiscovery(['proposals' => [$this->addPayload()]]);
+
+        $this->assertSame(2, ContentProposal::query()->where('action', 'add')->count());
+    }
+
+    #[\PHPUnit\Framework\Attributes\Test]
+    public function discovery_prompt_lists_already_proposed_topics(): void
+    {
+        ContentProposal::create($this->addPayload(['slug' => 'hk-relocation-regulations-guide']));
+
+        $this->enableSearch();
+        config(['webcontent.agent.discovery_topics' => ['Hong Kong relocation regulations update']]);
+        $this->fakeAi([['proposals' => []]]);
+
+        $this->artisan('webcontent:research', ['--no-notify' => true])->assertExitCode(0);
+
+        Http::assertSent(function ($request) {
+            return str_contains($request->body(), 'ALREADY proposed')
+                && str_contains($request->body(), 'hk-relocation-regulations-guide');
+        });
+    }
+
+    #[\PHPUnit\Framework\Attributes\Test]
+    public function dedupe_command_keeps_one_proposal_per_topic_and_rejects_the_rest(): void
+    {
+        $keep = ContentProposal::create($this->addPayload(['confidence' => 0.9]));
+        $sameTopic = ContentProposal::create($this->addPayload([
+            'slug' => 'hk-relocation-visa-guide-2026',
+            'title' => 'HK Relocation Visa Guide',
+            'confidence' => 0.7,
+        ]));
+        $otherTopic = ContentProposal::create($this->addPayload([
+            'slug' => 'hk-relocation-child-guidelines',
+            'title' => 'Relocating Children to Hong Kong',
+            'confidence' => 0.5,
+        ]));
+
+        // Dry run by default: nothing changes.
+        $this->artisan('webcontent:dedupe-proposals')->expectsOutputToContain('1 redundant')->assertExitCode(0);
+        $this->assertSame('pending', $sameTopic->fresh()->status);
+
+        $this->artisan('webcontent:dedupe-proposals', ['--apply' => true])
+            ->expectsOutputToContain('Rejected 1 redundant')
+            ->assertExitCode(0);
+
+        $this->assertSame('pending', $keep->fresh()->status);
+        $this->assertSame('rejected', $sameTopic->fresh()->status);
+        $this->assertSame('pending', $otherTopic->fresh()->status);
+
+        // Idempotent.
+        $this->artisan('webcontent:dedupe-proposals', ['--apply' => true])
+            ->expectsOutputToContain('0 redundant')
+            ->assertExitCode(0);
+    }
+
     #[\PHPUnit\Framework\Attributes\Test]
     public function low_confidence_and_none_actions_are_skipped(): void
     {
