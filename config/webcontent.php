@@ -87,10 +87,11 @@ return [
     /*
     |--------------------------------------------------------------------------
     | Web search used by the agent ("find newer data").
-    | provider: none | tavily | zai — or several comma-separated ("tavily,zai"),
-    | in which case results are merged and de-duplicated by URL.
-    |   tavily  https://tavily.com  (free tier available)
-    |   zai     https://docs.z.ai/guides/tools/web-search  (Z.AI Web Search API)
+    | provider: none | tavily | zai | zai-mcp — or several comma-separated
+    | ("tavily,zai-mcp"), in which case results are merged and de-duplicated by URL.
+    |   tavily   https://tavily.com  (free tier available)
+    |   zai      https://docs.z.ai/guides/tools/web-search  (Z.AI Web Search API, pay-as-you-go)
+    |   zai-mcp  https://docs.z.ai/devpack/mcp/search-mcp-server  (same key; included with a GLM Coding Plan)
     */
     'search' => [
         'provider' => env('WEBCONTENT_SEARCH_PROVIDER', 'none'),
@@ -107,6 +108,13 @@ return [
             'engine' => 'search-prime',
             'recency' => 'noLimit', // oneDay | oneWeek | oneMonth | oneYear | noLimit
             'domains' => [], // e.g. ['www.gov.hk'] — restrict results to these domains
+
+            // `zai-mcp` driver only — Web Search MCP server, included with a
+            // GLM Coding Plan (no per-call billing). Same key as above.
+            // https://docs.z.ai/devpack/mcp/search-mcp-server
+            'mcp_url' => env('WEBCONTENT_ZAI_MCP_URL', 'https://api.z.ai/api/mcp/web_search_prime/mcp'),
+            'location' => 'us', // us = non-Chinese region | cn
+            'content_size' => 'medium', // medium (~500 words) | high (~2500 words)
         ],
 
         'max_results' => 5, // per provider, per query

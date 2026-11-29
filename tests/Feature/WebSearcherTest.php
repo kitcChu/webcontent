@@ -172,4 +172,128 @@ class WebSearcherTest extends TestCase
         $this->assertStringContainsString('web search provider failed', $log);
         $this->assertMatchesRegularExpression('/"provider":"tavily".*"status":500/s', $log);
     }
+
+    // ---------------------------------------------------------------- zai-mcp
+
+    /** @var array<int, \Illuminate\Http\Client\Request> JSON-RPC requests made, in order */
+    protected array $mcpCalls = [];
+
+    /**
+     * Route JSON-RPC methods to canned responses, recording requests in
+     * $this->mcpCalls. Non-MCP requests (e.g. Tavily) fall through to $other.
+     */
+    protected function fakeZaiMcp($toolsCall, ?callable $other = null): void
+    {
+        $this->mcpCalls = [];
+        Http::fake(['*' => function ($request) use ($toolsCall, $other) {
+            if (! str_contains($request->url(), '/mcp/web_search_prime/')) {
+                return $other ? $other($request) : $this->fail('unexpected request: '.$request->url());
+            }
+
+            $this->mcpCalls[] = $request;
+            $method = $request['method'] ?? null;
+
+            return match ($method) {
+                'initialize' => Http::response(
+                    "id:1\nevent:message\ndata:{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2024-11-05\",\"serverInfo\":{\"name\":\"mcp-web-search-prime\"}}}\n\n",
+                    200, ['Content-Type' => 'text/event-stream', 'Mcp-Session-Id' => 'sess-123'])
+                ,
+                'notifications/initialized' => Http::response('', 202),
+                'tools/call' => $toolsCall,
+                default => $this->fail('unexpected request: '.$request->url()),
+            };
+        }]);
+    }
+
+    #[\PHPUnit\Framework\Attributes\Test]
+    public function zai_mcp_driver_runs_the_handshake_and_maps_double_encoded_results(): void
+    {
+        config([
+            'webcontent.search.provider' => 'zai-mcp',
+            'webcontent.search.zai.api_key' => 'zai-key',
+            'webcontent.search.max_results' => 2,
+            'webcontent.search.zai.location' => 'us',
+        ]);
+
+        $items = [
+            ['title' => 'UK Self Storage Market', 'link' => 'https://example.org/a', 'content' => 'Market size grew.', 'refer' => 'ref_1'],
+            ['title' => 'Pricing 2026', 'link' => 'https://example.org/b', 'content' => '£0.66 per sq ft.', 'refer' => 'ref_2'],
+            ['title' => 'Beyond max_results', 'link' => 'https://example.org/c', 'content' => 'Dropped.'],
+        ];
+        $this->fakeZaiMcp(Http::response(json_encode([
+            'jsonrpc' => '2.0', 'id' => 1,
+            'result' => ['content' => [['type' => 'text', 'text' => json_encode($items)]], 'isError' => false],
+        ])));
+        $calls = &$this->mcpCalls;
+
+        $results = app(WebSearcher::class)->search('UK self storage prices');
+
+        $this->assertSame([
+            ['title' => 'UK Self Storage Market', 'url' => 'https://example.org/a', 'snippet' => 'Market size grew.'],
+            ['title' => 'Pricing 2026', 'url' => 'https://example.org/b', 'snippet' => '£0.66 per sq ft.'],
+        ], $results, 'MCP has no count argument — sliced to max_results');
+
+        $urls = array_map(fn ($r) => $r->url(), $calls);
+        $this->assertSame(array_fill(0, 3, 'https://api.z.ai/api/mcp/web_search_prime/mcp'), $urls);
+
+        $this->assertSame('initialize', $calls[0]['method']);
+        $this->assertSame('{}', json_encode($calls[0]['params']['capabilities']), 'capabilities must be an object, not []');
+        $this->assertSame('Bearer zai-key', $calls[0]->header('Authorization.0'));
+        $this->assertArrayNotHasKey('Mcp-Session-Id', $calls[0]->headers());
+
+        $this->assertSame('notifications/initialized', $calls[1]['method']);
+        $this->assertSame('sess-123', $calls[1]->header('Mcp-Session-Id.0'));
+
+        $this->assertSame('tools/call', $calls[2]['method']);
+        $this->assertSame('web_search_prime', $calls[2]['params']['name']);
+        $this->assertSame('UK self storage prices', $calls[2]['params']['arguments']['search_query']);
+        $this->assertSame('us', $calls[2]['params']['arguments']['location']);
+        $this->assertStringContainsString('text/event-stream', $calls[2]->header('Accept.0'));
+    }
+
+    #[\PHPUnit\Framework\Attributes\Test]
+    public function zai_mcp_is_error_results_are_logged_and_skipped(): void
+    {
+        config([
+            'webcontent.search.provider' => 'tavily,zai-mcp',
+            'webcontent.search.tavily.api_key' => 'tvly-key',
+            'webcontent.search.zai.api_key' => 'zai-key',
+        ]);
+
+        $this->fakeZaiMcp(
+            Http::response(json_encode([
+                'jsonrpc' => '2.0', 'id' => 1,
+                'result' => ['content' => [['type' => 'text', 'text' => 'MCP error -429: {"error":{"code":"1113","message":"Insufficient balance or no resource package. Please recharge."}}']], 'isError' => true],
+            ])),
+            fn () => Http::response(['results' => [['title' => 'T', 'url' => 'https://example.org/t', 'content' => 'S']]]),
+        );
+
+        $results = app(WebSearcher::class)->search('q');
+
+        $this->assertSame('https://example.org/t', $results[0]['url'] ?? null, 'only Tavily answers');
+        $this->assertCount(1, $results);
+    }
+
+    #[\PHPUnit\Framework\Attributes\Test]
+    public function zai_mcp_reuses_the_zai_key_and_survives_a_failed_initialize(): void
+    {
+        config([
+            'webcontent.search.provider' => 'zai-mcp',
+            'webcontent.search.zai.api_key' => 'zai-key',
+        ]);
+
+        $this->assertSame(['zai-mcp'], app(WebSearcher::class)->providers());
+
+        $calls = [];
+        Http::fake(function ($request) use (&$calls) {
+            $calls[] = $request;
+
+            return Http::response(json_encode([
+                'jsonrpc' => '2.0', 'id' => 1, 'error' => ['code' => -32603, 'message' => 'boom'],
+            ]));
+        });
+
+        $this->assertSame([], app(WebSearcher::class)->search('q'), 'a failed initialize stops after one request');
+        $this->assertCount(1, $calls);
+    }
 }
