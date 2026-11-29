@@ -84,13 +84,31 @@ return [
 
     /*
     |--------------------------------------------------------------------------
-    | Web search used by the agent ("find newer data")
-    | provider: none | tavily  (https://tavily.com — free tier available)
+    | Web search used by the agent ("find newer data").
+    | provider: none | tavily | zai — or several comma-separated ("tavily,zai"),
+    | in which case results are merged and de-duplicated by URL.
+    |   tavily  https://tavily.com  (free tier available)
+    |   zai     https://docs.z.ai/guides/tools/web-search  (Z.AI Web Search API)
     */
     'search' => [
         'provider' => env('WEBCONTENT_SEARCH_PROVIDER', 'none'),
-        'api_key' => env('WEBCONTENT_SEARCH_API_KEY'),
-        'max_results' => 5,
+
+        // Per-driver keys. WEBCONTENT_SEARCH_API_KEY is kept as a fallback for
+        // the Tavily key so existing installs keep working unchanged.
+        'tavily' => [
+            'api_key' => env('WEBCONTENT_TAVILY_API_KEY', env('WEBCONTENT_SEARCH_API_KEY')),
+            'search_depth' => 'basic', // basic | advanced
+        ],
+        'zai' => [
+            'api_key' => env('WEBCONTENT_ZAI_API_KEY'),
+            'base_url' => env('WEBCONTENT_ZAI_BASE_URL', 'https://api.z.ai/api'),
+            'engine' => 'search-prime',
+            'recency' => 'noLimit', // oneDay | oneWeek | oneMonth | oneYear | noLimit
+            'domains' => [], // e.g. ['www.gov.hk'] — restrict results to these domains
+        ],
+
+        'max_results' => 5, // per provider, per query
+        'timeout' => env('WEBCONTENT_SEARCH_TIMEOUT', 120), // seconds; defaults to ai.timeout
     ],
 
     /*

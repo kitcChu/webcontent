@@ -158,8 +158,12 @@ WEBCONTENT_AI_TIMEOUT=1800              # slow boxes need generous timeouts
 WEBCONTENT_AI_JSON_MODE=false           # off if the server lacks response_format
 WEBCONTENT_AI_NO_THINKING=template      # false | budget | template | both (see below)
 
-WEBCONTENT_SEARCH_PROVIDER=tavily       # none | tavily
-WEBCONTENT_SEARCH_API_KEY=tvly-...
+WEBCONTENT_SEARCH_PROVIDER=tavily       # none | tavily | zai | "tavily,zai" (merged)
+WEBCONTENT_SEARCH_API_KEY=tvly-...      # Tavily (legacy single-key form)
+WEBCONTENT_TAVILY_API_KEY=tvly-...      # Tavily (explicit)
+WEBCONTENT_ZAI_API_KEY=...              # Z.AI Web Search — https://z.ai/manage-apikey/apikey-list
+# WEBCONTENT_ZAI_BASE_URL=https://api.z.ai/api
+# WEBCONTENT_SEARCH_TIMEOUT=120         # seconds (default: ai.timeout)
 
 WEBCONTENT_NOTIFY_EMAIL=you@example.com
 WEBCONTENT_TELEGRAM_BOT_TOKEN=123:abc
@@ -183,9 +187,21 @@ Notes for self-hosted setups:
   `WEBCONTENT_AI_MODEL` to a name the proxy routes — a proxy that requires a
   model to route on will reject empty/omitted model names.
 
+**Web search providers** — `WEBCONTENT_SEARCH_PROVIDER` selects the
+search backend the agent uses for fresh data:
+
+| provider | endpoint | notes |
+| --- | --- | --- |
+| `tavily` | `api.tavily.com/search` | free tier; `search.tavily.search_depth` basic/advanced |
+| `zai` | `api.z.ai/api/paas/v4/web_search` | Z.AI Web Search (LLM-oriented); `search.zai.recency` (oneDay…noLimit), `search.zai.domains` whitelist |
+| `tavily,zai` | both | results merged and de-duplicated by URL; a failing provider is skipped, the other still answers |
+| `none` | — | agent runs on model knowledge only |
+
+Each provider needs its own key (`WEBCONTENT_TAVILY_API_KEY`,
+`WEBCONTENT_ZAI_API_KEY`); `max_results` applies per provider per query.
+
 `discovery_topics` (config file) lists subjects the agent researches to propose
 brand-new pages, e.g.:
-
 ```php
 'discovery_topics' => [
     'UK self storage market prices 2026',
