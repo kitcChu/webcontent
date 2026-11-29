@@ -166,5 +166,10 @@ class WebSearcherTest extends TestCase
         $results = app(WebSearcher::class)->search('q');
 
         $this->assertSame(['https://example.org/c'], array_column($results, 'url'));
+
+        // …but not silently: the failure is logged with the provider and status.
+        $log = file_get_contents(storage_path('logs/laravel.log'));
+        $this->assertStringContainsString('web search provider failed', $log);
+        $this->assertMatchesRegularExpression('/"provider":"tavily".*"status":500/s', $log);
     }
 }

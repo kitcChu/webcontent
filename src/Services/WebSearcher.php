@@ -3,6 +3,7 @@
 namespace Kit\WebContent\Services;
 
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Pluggable web search for the agent. Drivers: `tavily`, `zai`
@@ -99,7 +100,7 @@ class WebSearcher
         ]);
 
         if ($response->failed()) {
-            return []; // research is best-effort; never abort the run over search
+            return $this->failed($response, 'tavily'); // research is best-effort; never abort the run over search
         }
 
         return collect($response->json('results', []))
@@ -126,7 +127,7 @@ class WebSearcher
             ], fn ($v) => $v !== ''));
 
         if ($response->failed()) {
-            return [];
+            return $this->failed($response, 'zai');
         }
 
         return collect($response->json('search_result', []))
@@ -138,6 +139,27 @@ class WebSearcher
     protected function client()
     {
         return Http::timeout($this->timeout());
+    }
+
+    /**
+     * A dead key, exhausted quota (Z.AI: 429 code 1113) or outage would
+     * otherwise be invisible — the agent just quietly gets fewer sources.
+     */
+    protected function failed($response, string $provider): array
+    {
+        $detail = json_encode($response->json()) ?? (string) $response->getBody();
+
+        try {
+            Log::warning('webcontent: web search provider failed', [
+                'provider' => $provider,
+                'status' => $response->status(),
+                'response' => mb_substr($detail, 0, 300),
+            ]);
+        } catch (\Throwable) {
+            // an unwritable log channel must not take the search down with it
+        }
+
+        return [];
     }
 
     protected function key(string $provider): string
