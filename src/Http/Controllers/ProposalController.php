@@ -6,7 +6,9 @@ use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\Gate;
 use Kit\WebContent\Models\ContentProposal;
+use Kit\WebContent\Services\DiscoveryTopics;
 use Kit\WebContent\Services\ProposalNotifier;
+use Kit\WebContent\Services\WebSearcher;
 
 /**
  * Review page (gated like the admin editor) and the decision endpoints.
@@ -28,14 +30,48 @@ class ProposalController extends Controller
             ->paginate(25);
 
         $notifier = app(ProposalNotifier::class);
+        $topics = app(DiscoveryTopics::class);
 
         return view('webcontent::proposals.index', [
             'proposals' => $proposals,
             'approveUrl' => fn ($p) => $notifier->approveUrl($p),
             'discardUrl' => fn ($p) => $notifier->discardUrl($p),
+            'topics' => $topics->all(),
+            'topicsSource' => $topics->source(),
+            'defaultTopics' => $topics->default(),
+            'searchProviders' => app(WebSearcher::class)->providers(),
             'success' => session('success'),
             'error' => session('error'),
         ]);
+    }
+
+    /**
+     * Save the discovery topics edited on the review page (one per line).
+     * An empty list is a deliberate choice too: it switches discovery off
+     * until topics are added again or reset to the config default.
+     */
+    public function updateTopics(Request $request)
+    {
+        $this->authorizeAdmin();
+
+        $data = $request->validate([
+            'topics' => ['nullable', 'string', 'max:'.(DiscoveryTopics::MAX_TOPICS * DiscoveryTopics::MAX_CHARS + 500)],
+        ]);
+
+        $topics = app(DiscoveryTopics::class)->save((string) ($data['topics'] ?? ''));
+
+        return redirect()->route('webcontent.proposals.index')->with('success', $topics === []
+            ? 'Discovery topics cleared — the agent will not propose new pages until you add topics again.'
+            : sprintf('Discovery topics saved (%d). Used on the next research run.', count($topics)));
+    }
+
+    /** Drop the stored list and go back to the WEBCONTENT_DISCOVERY_TOPICS default. */
+    public function resetTopics()
+    {
+        $this->authorizeAdmin();
+        app(DiscoveryTopics::class)->reset();
+
+        return redirect()->route('webcontent.proposals.index')->with('success', 'Discovery topics reset to the .env / config default.');
     }
 
     public function approve(Request $request, ContentProposal $proposal)

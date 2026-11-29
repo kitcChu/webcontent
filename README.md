@@ -57,14 +57,23 @@ For local development, use a path repository instead:
 
 ### 2. Migrate
 
-The package ships one consolidated migration (auto-discovered via
-`publishesMigrations`):
+Publish the package migrations, then migrate:
 
 ```bash
+php artisan vendor:publish --tag=webcontent-migrations
 php artisan migrate
 ```
 
-> Note: the schema merges what was previously four incremental migrations plus
+The tables: `web_contents` (pages + form fragments), `webcontent_proposals`
+(agent proposals) and `webcontent_settings` (owner-edited agent settings
+such as discovery topics).
+
+> Upgrading: re-run the `vendor:publish` command to pick up newly added
+> migrations. In apps that already hold copies of older package migrations
+> under different file names, copy only the new file instead — publishing
+> everything would duplicate the already-applied ones.
+>
+> Note: the schema merges what were previously four incremental migrations plus
 > columns (`style`, `script`, `attach_form_id`, `is_web_page`) that only existed
 > in the production database. Fresh installs get the full table in one step.
 
@@ -200,8 +209,9 @@ search backend the agent uses for fresh data:
 Each provider needs its own key (`WEBCONTENT_TAVILY_API_KEY`,
 `WEBCONTENT_ZAI_API_KEY`); `max_results` applies per provider per query.
 
-`discovery_topics` (config file) lists subjects the agent researches to propose
-brand-new pages, e.g.:
+`discovery_topics` lists subjects the agent researches to propose brand-new
+pages. The default comes from `WEBCONTENT_DISCOVERY_TOPICS` (comma-separated)
+or the config file:
 ```php
 'discovery_topics' => [
     'UK self storage market prices 2026',
@@ -265,6 +275,11 @@ Rejected rows are kept (status `rejected`) — nothing is deleted.
   `✅ Approve` / `🗑 Discard` signed links.
 - **Review UI** — `/web-content/proposals` (protected by the same
   middleware + gate as the admin editor) lists pending and past decisions.
+  Its **Discovery topics** panel lets you edit the researched subjects
+  without touching `.env` (one per line; empty = discovery off; *Reset to
+  .env default* restores the config value), and shows the agent's current
+  model, search providers and schedule. Routes:
+  `PUT/DELETE /web-content/proposals/topics`.
 - **HTTP** — `GET /web-content/proposals/{id}/approve` (signed URL) also
   returns JSON with `Accept: application/json`.
 

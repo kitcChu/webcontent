@@ -32,6 +32,13 @@ $adminMiddleware = (array) config('webcontent.middleware', ['web']);
 Route::middleware($adminMiddleware)->group(function () {
     Route::get('/web-content/proposals', [ProposalController::class, 'index'])
         ->name('webcontent.proposals.index');
+
+    // Discovery topics, edited on the review page (overrides
+    // WEBCONTENT_DISCOVERY_TOPICS until reset).
+    Route::put('/web-content/proposals/topics', [ProposalController::class, 'updateTopics'])
+        ->name('webcontent.proposals.topics');
+    Route::delete('/web-content/proposals/topics', [ProposalController::class, 'resetTopics'])
+        ->name('webcontent.proposals.topics.reset');
 });
 
 /*

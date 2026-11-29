@@ -25,6 +25,7 @@ class ContentResearchAgent
     public function __construct(
         protected AiClient $ai,
         protected WebSearcher $searcher,
+        protected DiscoveryTopics $topics,
     ) {}
 
     /**
@@ -130,7 +131,8 @@ class ContentResearchAgent
      */
     public function discover(): array
     {
-        $topics = (array) config('webcontent.agent.discovery_topics', []);
+        // Edited on the review page; falls back to config until then.
+        $topics = $this->topics->all();
 
         if ($topics === [] || !$this->searcher->enabled()) {
             return [];

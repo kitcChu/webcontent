@@ -42,6 +42,8 @@ return [
         'cron' => env('WEBCONTENT_AGENT_CRON', '0 5 * * *'),
         'max_pages_per_run' => (int) env('WEBCONTENT_AGENT_MAX_PAGES', 5),
         'max_search_queries_per_page' => 3,
+        // Subjects researched to propose NEW pages. Default only — once the
+        // owner edits them on /web-content/proposals the stored list (DB) wins.
         // Comma-separated via env, e.g.
         // WEBCONTENT_DISCOVERY_TOPICS="UK storage prices 2026, HK relocation rules"
         'discovery_topics' => array_values(array_filter(array_map('trim', explode(',', (string) env('WEBCONTENT_DISCOVERY_TOPICS', ''))))),
