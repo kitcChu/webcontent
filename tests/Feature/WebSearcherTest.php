@@ -16,7 +16,7 @@ class WebSearcherTest extends TestCase
             'webcontent.search.provider' => 'none',
             'webcontent.search.api_key' => null,
             'webcontent.search.tavily.api_key' => null,
-            'webcontent.search.zai.api_key' => null,
+            'webcontent.search.zai-mcp.api_key' => null,
         ]);
     }
 
@@ -26,7 +26,7 @@ class WebSearcherTest extends TestCase
         config(['webcontent.search.provider' => 'tavily', 'webcontent.search.tavily.api_key' => null]);
         $this->assertFalse(app(WebSearcher::class)->enabled());
 
-        config(['webcontent.search.provider' => 'zai', 'webcontent.search.zai.api_key' => 'zai-key']);
+        config(['webcontent.search.provider' => 'zai-mcp', 'webcontent.search.zai-mcp.api_key' => 'zai-key']);
         $this->assertTrue(app(WebSearcher::class)->enabled());
 
         config(['webcontent.search.provider' => 'bing', 'webcontent.search.tavily.api_key' => 'k']);
@@ -58,88 +58,24 @@ class WebSearcherTest extends TestCase
     }
 
     #[\PHPUnit\Framework\Attributes\Test]
-    public function zai_driver_calls_the_web_search_endpoint(): void
-    {
-        config([
-            'webcontent.search.provider' => 'zai',
-            'webcontent.search.zai.api_key' => 'zai-key',
-            'webcontent.search.max_results' => 3,
-            'webcontent.search.zai.recency' => 'oneYear',
-            'webcontent.search.zai.domains' => ['www.gov.hk', 'www.gov.uk'],
-        ]);
-
-        Http::fake(['api.z.ai/*' => Http::response([
-            'created' => 1748261757,
-            'id' => 'req-1',
-            'request_id' => 'req-1',
-            'search_result' => [
-                [
-                    'title' => 'Immigration arrangements',
-                    'content' => 'Visa rules updated.',
-                    'link' => 'https://www.gov.hk/en/residents/immigration',
-                    'media' => 'GovHK',
-                    'icon' => 'https://icon',
-                    'refer' => 'ref_1',
-                    'publish_date' => '2026-03-01',
-                ],
-                ['title' => 'No link', 'content' => 'Ignored.', 'link' => ''],
-            ],
-        ])]);
-
-        $results = app(WebSearcher::class)->search('HK visa rules 2026');
-
-        Http::assertSent(function ($request) {
-            return $request->method() === 'POST'
-                && $request->url() === 'https://api.z.ai/api/paas/v4/web_search'
-                && $request->header('Authorization.0') === 'Bearer zai-key'
-                && $request['search_engine'] === 'search-prime'
-                && $request['search_query'] === 'HK visa rules 2026'
-                && $request['count'] === 3
-                && $request['search_recency_filter'] === 'oneYear'
-                && $request['search_domain_filter'] === 'www.gov.hk,www.gov.uk';
-        });
-
-        $this->assertCount(1, $results, 'results without a link are dropped');
-        $this->assertSame([
-            'title' => 'Immigration arrangements',
-            'url' => 'https://www.gov.hk/en/residents/immigration',
-            'snippet' => 'Visa rules updated.',
-        ], $results[0]);
-    }
-
-    #[\PHPUnit\Framework\Attributes\Test]
-    public function zai_request_omits_optional_filters_when_not_configured(): void
-    {
-        config(['webcontent.search.provider' => 'zai', 'webcontent.search.zai.api_key' => 'k']);
-        Http::fake(['api.z.ai/*' => Http::response(['search_result' => []])]);
-
-        app(WebSearcher::class)->search('q');
-
-        Http::assertSent(fn ($request) => !array_key_exists('search_domain_filter', $request->data())
-            && $request['search_recency_filter'] === 'noLimit');
-    }
-
-    #[\PHPUnit\Framework\Attributes\Test]
     public function several_providers_are_merged_and_deduplicated_by_url(): void
     {
         config([
-            'webcontent.search.provider' => 'tavily, zai , tavily',
+            'webcontent.search.provider' => 'tavily, zai-mcp , tavily',
             'webcontent.search.tavily.api_key' => 'tavily-key',
-            'webcontent.search.zai.api_key' => 'zai-key',
+            'webcontent.search.zai-mcp.api_key' => 'zai-key',
         ]);
 
-        $this->assertSame(['tavily', 'zai'], app(WebSearcher::class)->providers());
+        $this->assertSame(['tavily', 'zai-mcp'], app(WebSearcher::class)->providers());
 
-        Http::fake([
-            'api.tavily.com/*' => Http::response(['results' => [
-                ['title' => 'T1', 'url' => 'https://example.org/a', 'content' => 'a'],
-                ['title' => 'T2', 'url' => 'https://example.org/b', 'content' => 'b'],
-            ]]),
-            'api.z.ai/*' => Http::response(['search_result' => [
-                ['title' => 'Z1', 'link' => 'https://example.org/b', 'content' => 'b again'],
-                ['title' => 'Z2', 'link' => 'https://example.org/c', 'content' => 'c'],
-            ]]),
-        ]);
+        $items = [
+            ['title' => 'Z1', 'link' => 'https://example.org/b', 'content' => 'b again'],
+            ['title' => 'Z2', 'link' => 'https://example.org/c', 'content' => 'c'],
+        ];
+        $this->fakeZaiMcp(Http::response(json_encode(['jsonrpc' => '2.0', 'id' => 1, 'result' => ['content' => [['type' => 'text', 'text' => json_encode($items)]], 'isError' => false]])), fn () => Http::response(['results' => [
+            ['title' => 'T1', 'url' => 'https://example.org/a', 'content' => 'a'],
+            ['title' => 'T2', 'url' => 'https://example.org/b', 'content' => 'b'],
+        ]]));
 
         $results = app(WebSearcher::class)->search('q');
 
@@ -151,17 +87,13 @@ class WebSearcherTest extends TestCase
     public function a_failing_provider_is_skipped_and_the_others_still_answer(): void
     {
         config([
-            'webcontent.search.provider' => 'tavily,zai',
+            'webcontent.search.provider' => 'tavily,zai-mcp',
             'webcontent.search.tavily.api_key' => 'tavily-key',
-            'webcontent.search.zai.api_key' => 'zai-key',
+            'webcontent.search.zai-mcp.api_key' => 'zai-key',
         ]);
 
-        Http::fake([
-            'api.tavily.com/*' => Http::response(['error' => 'boom'], 500),
-            'api.z.ai/*' => Http::response(['search_result' => [
-                ['title' => 'Z1', 'link' => 'https://example.org/c', 'content' => 'c'],
-            ]]),
-        ]);
+        $items = [['title' => 'Z1', 'link' => 'https://example.org/c', 'content' => 'c']];
+        $this->fakeZaiMcp(Http::response(json_encode(['jsonrpc' => '2.0', 'id' => 1, 'result' => ['content' => [['type' => 'text', 'text' => json_encode($items)]], 'isError' => false]])), fn () => Http::response(['error' => 'boom'], 500));
 
         $results = app(WebSearcher::class)->search('q');
 
@@ -210,9 +142,9 @@ class WebSearcherTest extends TestCase
     {
         config([
             'webcontent.search.provider' => 'zai-mcp',
-            'webcontent.search.zai.api_key' => 'zai-key',
+            'webcontent.search.zai-mcp.api_key' => 'zai-key',
             'webcontent.search.max_results' => 2,
-            'webcontent.search.zai.location' => 'us',
+            'webcontent.search.zai-mcp.location' => 'us',
         ]);
 
         $items = [
@@ -257,7 +189,7 @@ class WebSearcherTest extends TestCase
         config([
             'webcontent.search.provider' => 'tavily,zai-mcp',
             'webcontent.search.tavily.api_key' => 'tvly-key',
-            'webcontent.search.zai.api_key' => 'zai-key',
+            'webcontent.search.zai-mcp.api_key' => 'zai-key',
         ]);
 
         $this->fakeZaiMcp(
@@ -275,11 +207,11 @@ class WebSearcherTest extends TestCase
     }
 
     #[\PHPUnit\Framework\Attributes\Test]
-    public function zai_mcp_reuses_the_zai_key_and_survives_a_failed_initialize(): void
+    public function zai_mcp_needs_its_key_and_survives_a_failed_initialize(): void
     {
         config([
             'webcontent.search.provider' => 'zai-mcp',
-            'webcontent.search.zai.api_key' => 'zai-key',
+            'webcontent.search.zai-mcp.api_key' => 'zai-key',
         ]);
 
         $this->assertSame(['zai-mcp'], app(WebSearcher::class)->providers());

@@ -6,10 +6,9 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
 /**
- * Pluggable web search for the agent. Drivers: `tavily`, `zai`
- * (https://docs.z.ai/guides/tools/web-search, pay-as-you-go) and `zai-mcp`
- * (https://docs.z.ai/devpack/mcp/search-mcp-server, included with a GLM
- * Coding Plan). Set
+ * Pluggable web search for the agent. Drivers: `tavily`, `zai-mcp`
+ * (Z.AI Web Search MCP server — https://docs.z.ai/devpack/mcp/search-mcp-server,
+ * included with a GLM Coding Plan). Set
  * `webcontent.search.provider` to one driver, several comma-separated
  * (results are merged and de-duplicated by URL), or `none` to run the agent
  * on model knowledge only.
@@ -17,8 +16,8 @@ use Illuminate\Support\Facades\Log;
 class WebSearcher
 {
     /** @var array<int, string> */
-    /** driver id => method; `zai-mcp` reuses the `zai` key and filters */
-    private const DRIVERS = ['tavily' => 'tavily', 'zai' => 'zai', 'zai-mcp' => 'zaiMcp'];
+    /** driver id => method */
+    private const DRIVERS = ['tavily' => 'tavily', 'zai-mcp' => 'zaiMcp'];
 
     private const MCP_PROTOCOL = '2024-11-05';
 
@@ -115,33 +114,6 @@ class WebSearcher
     }
 
     /**
-     * Z.AI Web Search API — https://docs.z.ai/api-reference/tools/web-search
-     *
-     * @return array<int, array{title: string, url: string, snippet: string}>
-     */
-    protected function zai(string $query): array
-    {
-        $response = $this->client()
-            ->withToken($this->key('zai'))
-            ->post(rtrim((string) config('webcontent.search.zai.base_url', 'https://api.z.ai/api'), '/').'/paas/v4/web_search', array_filter([
-                'search_engine' => (string) config('webcontent.search.zai.engine', 'search-prime'),
-                'search_query' => $query,
-                'count' => min(50, max(1, $this->maxResults())),
-                'search_recency_filter' => (string) config('webcontent.search.zai.recency', 'noLimit'),
-                'search_domain_filter' => implode(',', (array) config('webcontent.search.zai.domains', [])),
-            ], fn ($v) => $v !== ''));
-
-        if ($response->failed()) {
-            return $this->failed($response, 'zai');
-        }
-
-        return collect($response->json('search_result', []))
-            ->map(fn ($r) => $this->result($r['title'] ?? '', $r['link'] ?? '', $r['content'] ?? ''))
-            ->values()
-            ->all();
-    }
-
-    /**
      * Z.AI Web Search MCP server (GLM Coding Plan) over Streamable HTTP.
      *
      * JSON-RPC in three steps: initialize (returns Mcp-Session-Id) →
@@ -154,7 +126,7 @@ class WebSearcher
      */
     protected function zaiMcp(string $query): array
     {
-        $url = rtrim((string) config('webcontent.search.zai.mcp_url', 'https://api.z.ai/api/mcp/web_search_prime/mcp'), '/');
+        $url = rtrim((string) config('webcontent.search.zai-mcp.mcp_url', 'https://api.z.ai/api/mcp/web_search_prime/mcp'), '/');
         $headers = [
             'Authorization' => 'Bearer '.$this->key('zai-mcp'),
             'Accept' => 'application/json, text/event-stream',
@@ -180,10 +152,10 @@ class WebSearcher
             'name' => 'web_search_prime',
             'arguments' => array_filter([
                 'search_query' => $query,
-                'location' => (string) config('webcontent.search.zai.location', 'us'), // us = non-Chinese region
-                'search_recency_filter' => (string) config('webcontent.search.zai.recency', 'noLimit'),
-                'search_domain_filter' => implode(',', (array) config('webcontent.search.zai.domains', [])),
-                'content_size' => (string) config('webcontent.search.zai.content_size', 'medium'),
+                'location' => (string) config('webcontent.search.zai-mcp.location', 'us'), // us = non-Chinese region
+                'search_recency_filter' => (string) config('webcontent.search.zai-mcp.recency', 'noLimit'),
+                'search_domain_filter' => implode(',', (array) config('webcontent.search.zai-mcp.domains', [])),
+                'content_size' => (string) config('webcontent.search.zai-mcp.content_size', 'medium'),
             ], fn ($v) => $v !== ''),
         ]));
 
@@ -269,11 +241,6 @@ class WebSearcher
     protected function key(string $provider): string
     {
         $key = config("webcontent.search.{$provider}.api_key");
-
-        // The MCP driver shares the Z.AI key (same console, same env var).
-        if ($key === null && $provider === 'zai-mcp') {
-            $key = config('webcontent.search.zai.api_key');
-        }
 
         // Legacy single-key setting (pre-drivers) was Tavily's.
         if ($key === null && $provider === 'tavily') {

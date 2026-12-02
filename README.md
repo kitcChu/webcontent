@@ -167,7 +167,7 @@ WEBCONTENT_AI_TIMEOUT=1800              # slow boxes need generous timeouts
 WEBCONTENT_AI_JSON_MODE=false           # off if the server lacks response_format
 WEBCONTENT_AI_NO_THINKING=template      # false | budget | template | both (see below)
 
-WEBCONTENT_SEARCH_PROVIDER=tavily       # none | tavily | zai | zai-mcp | "tavily,zai-mcp" (merged)
+WEBCONTENT_SEARCH_PROVIDER=tavily       # none | tavily | zai-mcp | "tavily,zai-mcp" (merged)
 WEBCONTENT_SEARCH_API_KEY=tvly-...      # Tavily (legacy single-key form)
 WEBCONTENT_TAVILY_API_KEY=tvly-...      # Tavily (explicit)
 WEBCONTENT_ZAI_API_KEY=...              # Z.AI Web Search — https://z.ai/manage-apikey/apikey-list
@@ -202,9 +202,8 @@ search backend the agent uses for fresh data:
 | provider | endpoint | notes |
 | --- | --- | --- |
 | `tavily` | `api.tavily.com/search` | free tier; `search.tavily.search_depth` basic/advanced |
-| `zai` | `api.z.ai/api/paas/v4/web_search` | Z.AI Web Search REST, pay-as-you-go (needs prepaid balance); `search.zai.recency` (oneDay…noLimit), `search.zai.domains` whitelist |
-| `zai-mcp` | `api.z.ai/api/mcp/web_search_prime/mcp` | Z.AI Web Search **MCP server**, included with a **GLM Coding Plan** (same `WEBCONTENT_ZAI_API_KEY`); Streamable HTTP, Bearer header; same filters + `search.zai.location` (`us`/`cn`), `search.zai.content_size` |
-| `tavily,zai` | both | results merged and de-duplicated by URL; a failing provider is skipped, the other still answers |
+| `zai-mcp` | `api.z.ai/api/mcp/web_search_prime/mcp` | Z.AI Web Search **MCP server**, included with a **GLM Coding Plan** (`WEBCONTENT_ZAI_API_KEY`, sent as a Bearer header); `search.zai-mcp.recency` (oneDay…noLimit), `.domains` whitelist, `.location` (`us`/`cn`), `.content_size` |
+| `tavily,zai-mcp` | both | results merged and de-duplicated by URL; a failing provider is skipped, the other still answers |
 | `none` | — | agent runs on model knowledge only |
 
 Each provider needs its own key (`WEBCONTENT_TAVILY_API_KEY`,
